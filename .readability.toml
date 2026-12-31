@@ -5,15 +5,15 @@
 # The folders the scanner reads, tests included. docs/diagrams holds a build script, so it is
 # listed too. There are no Python files at the repo root, so there is no "*.py" entry.
 folders = [
-    "capture", "common", "demo", "dream", "gateway", "index", "ingest", "night", "vault",
-    "tests", "docs/diagrams",
+    "capture", "common", "demo", "dream", "gateway", "index", "ingest", "living_docs",
+    "night", "vault", "tests", "docs/diagrams",
 ]
 # The folder that holds the tests. A test function skips the data-clump check because pytest hands
 # it fixtures by parameter name, tests and code are compared apart, and each tests subfolder gets
 # its own baseline file (tests-dream.json).
 tests = ["tests"]
 # Folders with no findings and no keeps. Any new finding in one of them blocks the edit.
-done_folders = ["docs/diagrams", "ingest", "vault"]
+done_folders = ["docs/diagrams", "ingest", "living_docs", "vault"]
 # Nothing here needs to be skipped, because there's no vendored or generated code.
 exclude = []
 # Where the ratchet keeps each file's count. The files belong in git.
