@@ -77,6 +77,9 @@ def read_settings(root: Path, config_name: str) -> MapSettings:
         )
     except KeyError as error:
         raise ValueError(f"{config_name} has no {error} key") from error
+    except TypeError as error:
+        raise ValueError(f"{config_name}: each folder needs its own table, with a path and a "
+                         "section") from error
     return MapSettings(
         root=root,
         title=table.get("title", "The code map"),
@@ -105,17 +108,18 @@ def list_python_files(settings: MapSettings) -> list[str]:
 
 
 def find_config_problems(settings: MapSettings) -> list[str]:
-    """Return a message for each listed folder that's gone and each code folder nobody listed.
+    """Return a message for each listed folder with no code and each code folder nobody listed.
 
     Without this a new package stays off the map, and nothing on the page says so.
     """
+    shown_paths = list_python_files(settings)
     problems = [
-        f"{folder.path} is listed in the config but doesn't exist"
+        f"{folder.path} is listed in the config but has no Python files the map can show"
         for folder in settings.folders
-        if not (settings.root / folder.path).exists()
+        if not any(is_under(shown_path, folder.path) for shown_path in shown_paths)
     ]
     unlisted = set()
-    for shown_path in list_python_files(settings):
+    for shown_path in shown_paths:
         if not any(is_under(shown_path, folder.path) for folder in settings.folders):
             parent = Path(shown_path).parent.as_posix()
             unlisted.add(shown_path if parent == "." else f"{parent}/")
@@ -165,7 +169,10 @@ def find_command(shown_path: str, tree: ast.Module) -> str:
 
 def read_module(settings: MapSettings, shown_path: str) -> Module:
     """Read one module's docstrings and public definitions, without importing it."""
-    source = (settings.root / shown_path).read_text(encoding="utf-8-sig")
+    try:
+        source = (settings.root / shown_path).read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise ValueError(f"{shown_path} isn't saved as UTF-8") from error
     tree = ast.parse(source, filename=shown_path)
     definitions = [
         Definition(node.name, isinstance(node, ast.ClassDef), summarize(ast.get_docstring(node)))

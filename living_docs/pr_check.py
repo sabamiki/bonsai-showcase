@@ -36,11 +36,11 @@ def has_line(label: str, body: str) -> bool:
 
     HTML comments don't count, because a pull request template often explains the line in one.
     """
-    line = re.compile(
+    line_pattern = re.compile(
         LINE_OPENING + rf"(?:\*\*|__)?`?{label}`?(?:\*\*|__)?[ \t]*:(?=[^\n]*[^\s*_`])",
         re.IGNORECASE | re.MULTILINE,
     )
-    return bool(line.search(HTML_COMMENT.sub("", body)))
+    return bool(line_pattern.search(HTML_COMMENT.sub("", body)))
 
 
 def find_problems(body: str, covering: list[decisions.Decision]) -> list[str]:

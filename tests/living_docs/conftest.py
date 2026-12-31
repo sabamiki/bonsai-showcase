@@ -18,9 +18,9 @@ RECORD = """# {title}
 
 def git(root: Path, *arguments: str) -> None:
     """Run git in a test repo under a made-up name, and fail the test when git fails."""
-    names = ("-c", "user.name=Test", "-c", "user.email=test@example.com",
-             "-c", "commit.gpgsign=false")
-    subprocess.run(["git", *names, *arguments], cwd=root, check=True, capture_output=True)
+    git_options = ("-c", "user.name=Test", "-c", "user.email=test@example.com",
+                   "-c", "commit.gpgsign=false")
+    subprocess.run(["git", *git_options, *arguments], cwd=root, check=True, capture_output=True)
 
 
 @pytest.fixture

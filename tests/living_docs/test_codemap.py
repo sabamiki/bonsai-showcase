@@ -86,11 +86,13 @@ def test_a_new_code_folder_has_to_be_listed(
     assert ".venv" not in message
 
 
-def test_a_listed_folder_has_to_exist(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_listed_folder_has_to_hold_code(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     """Name a listed folder that was renamed or removed."""
     (project / "orders").rename(project / "sales")
     assert run(project) == 1
-    assert "orders is listed in the config but doesn't exist" in capsys.readouterr().err
+    assert "orders is listed in the config but has no Python files" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(("path", "source", "expected"), [
@@ -147,6 +149,7 @@ def test_a_byte_order_mark_is_fine(project: Path) -> None:
 @pytest.mark.parametrize(("name", "text", "expected"), [
     ("orders/store.py", "def broken(:\n", "store.py"),
     ("living-docs.toml", "[codemap]\n", "living-docs.toml has no 'folders' key"),
+    ("living-docs.toml", '[codemap]\nfolders = ["orders"]\n', "each folder needs its own table"),
 ])
 def test_a_file_that_cannot_be_read_is_named(
     project: Path, capsys: pytest.CaptureFixture[str], name: str, text: str, expected: str
@@ -155,3 +158,12 @@ def test_a_file_that_cannot_be_read_is_named(
     (project / name).write_text(text, encoding="utf-8")
     assert run(project) == 1
     assert expected in capsys.readouterr().err
+
+
+def test_a_file_that_is_not_utf8_is_named(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Say which file to save again, because the decoder's own message leaves the name out."""
+    (project / "orders" / "store.py").write_bytes(b'"""Caf\xe9."""\n')
+    assert run(project) == 1
+    assert "orders/store.py isn't saved as UTF-8" in capsys.readouterr().err
