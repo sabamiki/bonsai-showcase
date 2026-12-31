@@ -1,0 +1,9 @@
+[codemap]
+title = "The orders service code map"
+output = "docs/codemap.md"
+# Python files the map leaves out on purpose. Anything neither listed nor skipped is an error.
+skip = ["tests"]
+
+[[codemap.folders]]
+path = "orders"
+section = "Orders"
