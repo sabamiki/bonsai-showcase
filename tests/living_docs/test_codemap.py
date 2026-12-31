@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from living_docs import codemap
+from tests.living_docs.conftest import git
 
 EXAMPLE = Path(codemap.__file__).parent / "example"
 CONFIG = """[codemap]
@@ -21,6 +22,7 @@ section = "Orders"
 @pytest.fixture
 def project(tmp_path: Path) -> Path:
     """Return a project whose only module would crash if anything imported it."""
+    git(tmp_path, "init")
     (tmp_path / "living-docs.toml").write_text(CONFIG, encoding="utf-8")
     (tmp_path / "orders").mkdir()
     (tmp_path / "orders" / "store.py").write_text(
@@ -88,21 +90,68 @@ def test_a_listed_folder_has_to_exist(project: Path, capsys: pytest.CaptureFixtu
     """Name a listed folder that was renamed or removed."""
     (project / "orders").rename(project / "sales")
     assert run(project) == 1
-    assert "orders/ is listed in the config but doesn't exist" in capsys.readouterr().err
+    assert "orders is listed in the config but doesn't exist" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(("path", "source", "expected"), [
     ("orders/__main__.py", "", "python -m orders"),
     ("src/orders/load.py", 'if __name__ == "__main__":\n    main()\n', "python -m orders.load"),
+    ("services/orders/src/orders/load.py", 'if __name__ == "__main__":\n    main()\n',
+     "python -m orders.load"),
+    ("src/__main__.py", "", ""),
+    ("orders/src.py", 'if __name__ == "__main__":\n    main()\n', "python -m orders.src"),
     ("orders/load.py", '"""Runs when __name__ == "__main__" is true."""\n', ""),
 ])
 def test_commands_come_from_the_code(path: str, source: str, expected: str) -> None:
     """Find a command from __main__.py or a real main guard, and never from a docstring."""
-    assert codemap.command_for(path, ast.parse(source)) == expected
+    assert codemap.find_command(path, ast.parse(source)) == expected
 
 
 def test_summary_is_the_first_paragraph() -> None:
     """Join a wrapped first paragraph and drop a lead-in to a list."""
-    assert codemap.summary_of("Count the\nnotes.\n\nMore.") == "Count the notes."
-    assert codemap.summary_of("Run it. Two ways:\n\n- one") == "Run it."
-    assert codemap.summary_of(None) == ""
+    assert codemap.summarize("Count the\nnotes.\n\nMore.") == "Count the notes."
+    assert codemap.summarize("Run it. Two ways:\n\n- one") == "Run it."
+    assert codemap.summarize(None) == ""
+
+
+def test_a_runnable_file_with_no_docstring_is_listed(project: Path) -> None:
+    """Keep a bare __main__.py on the page, because it's a command someone can run."""
+    (project / "orders" / "__main__.py").write_text("print(1)\n", encoding="utf-8")
+    assert run(project) == 0
+    assert "- `python -m orders`" in (project / "docs" / "codemap.md").read_text(encoding="utf-8")
+
+
+def test_a_file_git_ignores_stays_off_the_page(project: Path) -> None:
+    """Leave out an ignored file, which CI would never see."""
+    run(project)
+    (project / ".gitignore").write_text("orders/scratch.py\n", encoding="utf-8")
+    (project / "orders" / "scratch.py").write_text('"""Try things."""\n', encoding="utf-8")
+    assert run(project, "--check") == 0
+
+
+@pytest.mark.parametrize("written", [".", "./orders", "orders/", "orders\\\\"])
+def test_the_ways_of_writing_a_folder(project: Path, written: str) -> None:
+    """Accept the root, a leading dot, a trailing slash and a Windows separator."""
+    config_path = project / "living-docs.toml"
+    config_path.write_text(CONFIG.replace('"orders"', f'"{written}"'), encoding="utf-8")
+    assert run(project) == 0
+    assert "`save()`" in (project / "docs" / "codemap.md").read_text(encoding="utf-8")
+
+
+def test_a_byte_order_mark_is_fine(project: Path) -> None:
+    """Read a file that a Windows editor saved with a byte order mark."""
+    (project / "orders" / "store.py").write_text('"""Save."""\n', encoding="utf-8-sig")
+    assert run(project) == 0
+
+
+@pytest.mark.parametrize(("name", "text", "expected"), [
+    ("orders/store.py", "def broken(:\n", "store.py"),
+    ("living-docs.toml", "[codemap]\n", "living-docs.toml has no 'folders' key"),
+])
+def test_a_file_that_cannot_be_read_is_named(
+    project: Path, capsys: pytest.CaptureFixture[str], name: str, text: str, expected: str
+) -> None:
+    """Return 1 with the file's name instead of a traceback."""
+    (project / name).write_text(text, encoding="utf-8")
+    assert run(project) == 1
+    assert expected in capsys.readouterr().err

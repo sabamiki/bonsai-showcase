@@ -60,9 +60,13 @@ def test_an_uncovered_change_needs_only_the_map_line(
 def test_a_plain_text_body_works_without_github(
     repo: Path, commit_change: Callable[[], None]
 ) -> None:
-    """Read the body from a text file, for a host that isn't GitHub."""
+    """Read the body from a text file, and fail on a wrong folder name instead of asking for less.
+
+    The byte order mark is what a Windows editor puts in front of the first line.
+    """
     commit_change()
     body_path = repo.parent / f"{repo.name}-body.txt"
-    body_path.write_text("map: no change", encoding="utf-8")
+    body_path.write_text("map: no change", encoding="utf-8-sig")
     arguments = ["--body-file", str(body_path), "--root", str(repo), "--base", "main"]
     assert pr_check.main(arguments) == 0
+    assert pr_check.main([*arguments, "--folder", "adr"]) == 1

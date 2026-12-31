@@ -17,7 +17,7 @@ from pathlib import Path
 from living_docs import decisions
 
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
-# What can come before the label: quotes, a list marker, a checkbox, a heading and bold or code.
+# People and agents write the line as a quote, a list item, a checkbox or a heading, so all pass.
 LINE_OPENING = (
     r"^[ \t]*(?:>[ \t]*)*(?:(?:[-*+]|\d+[.)])[ \t]+)?(?:\[[ xX]\][ \t]+)?(?:#{1,6}[ \t]+)?"
 )
@@ -57,7 +57,7 @@ def find_problems(body: str, covering: list[decisions.Decision]) -> list[str]:
 def read_body(options: argparse.Namespace) -> str:
     """Return the body from a GitHub event file, or from a plain text file on any other host."""
     if options.body_file:
-        return options.body_file.read_text(encoding="utf-8")
+        return options.body_file.read_text(encoding="utf-8-sig")
     event = json.loads(options.event.read_text(encoding="utf-8"))
     # GitHub sends an empty body as null and keeps CRLF line endings.
     body = (event.get("pull_request") or {}).get("body") or ""
@@ -84,10 +84,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         body = read_body(options)
         changed_paths = decisions.list_changed_paths(root, options.base)
+        records = decisions.read_decisions(root, options.folder)
     except (OSError, RuntimeError, ValueError) as error:
         print(f"pr_check: {error}", file=sys.stderr)
         return 1
-    records = decisions.read_decisions(root, options.folder)
     problems = find_problems(body, decisions.find_covering(records, changed_paths))
     for problem in problems:
         print(problem, file=sys.stderr)

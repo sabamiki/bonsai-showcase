@@ -1,4 +1,4 @@
-"""Write a code map: every Python module with its public functions, classes and commands.
+"""Write a code map: the Python modules with their public functions, classes and commands.
 
     python -m living_docs.codemap [--root FOLDER] [--config living-docs.toml] [--check]
 
@@ -12,9 +12,10 @@ import argparse
 import ast
 import sys
 import tomllib
-from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from living_docs.repo_files import list_repo_files
 
 MAIN_GUARDS = ("__name__ == '__main__'", '__name__ == "__main__"')
 DEFAULT_CONFIG = "living-docs.toml"
@@ -24,7 +25,7 @@ SOURCE_FOLDER = "src"
 
 @dataclass(frozen=True)
 class MappedFolder:
-    """Hold one code folder and the section name it gets on the map."""
+    """Hold one code folder, or a single file, and the section name it gets on the map."""
 
     path: str
     section: str
@@ -60,34 +61,47 @@ class Module:
     command: str = ""
 
 
+def clean_path(written_path: str) -> str:
+    """Return a path from the config the way git writes it, so `./orders/` becomes `orders`."""
+    return Path(written_path.replace("\\", "/")).as_posix()
+
+
 def read_settings(root: Path, config_name: str) -> MapSettings:
-    """Read the `[codemap]` table of the config file."""
-    table = tomllib.loads((root / config_name).read_text(encoding="utf-8"))["codemap"]
-    folders = tuple(
-        MappedFolder(folder["path"].strip("/"), folder["section"]) for folder in table["folders"]
-    )
+    """Read the `[codemap]` table of the config file, and raise ValueError when a key is missing."""
+    config = tomllib.loads((root / config_name).read_text(encoding="utf-8-sig"))
+    try:
+        table = config["codemap"]
+        folders = tuple(
+            MappedFolder(clean_path(folder["path"]), folder["section"])
+            for folder in table["folders"]
+        )
+    except KeyError as error:
+        raise ValueError(f"{config_name} has no {error} key") from error
     return MapSettings(
         root=root,
         title=table.get("title", "The code map"),
         output=table.get("output", DEFAULT_OUTPUT),
         folders=folders,
-        skip=tuple(path.strip("/") for path in table.get("skip", [])),
+        skip=tuple(clean_path(path) for path in table.get("skip", [])),
     )
 
 
 def is_under(path: str, folder: str) -> bool:
-    """Say whether a path is the folder itself or something inside it."""
-    return path == folder or path.startswith(folder + "/")
+    """Say whether a path is the folder itself or something inside it, where `.` is the root."""
+    return folder in (".", path) or path.startswith(folder + "/")
 
 
-def list_python_files(settings: MapSettings) -> Iterator[str]:
-    """Yield every Python file that isn't skipped or inside a hidden folder such as .venv."""
-    for file_path in sorted(settings.root.rglob("*.py")):
-        relative_path = file_path.relative_to(settings.root)
-        shown_path = relative_path.as_posix()
-        is_hidden = any(part.startswith(".") for part in relative_path.parts)
-        if not is_hidden and not any(is_under(shown_path, skipped) for skipped in settings.skip):
-            yield shown_path
+def list_python_files(settings: MapSettings) -> list[str]:
+    """Return the Python files git knows, without skipped ones and ones in a hidden folder.
+
+    A file git ignores would go on one computer's page and make the check fail everywhere else.
+    """
+    return [
+        path for path in list_repo_files(settings.root)
+        if path.endswith(".py")
+        and not any(part.startswith(".") for part in path.split("/"))
+        and not any(is_under(path, skipped) for skipped in settings.skip)
+    ]
 
 
 def find_config_problems(settings: MapSettings) -> list[str]:
@@ -96,9 +110,9 @@ def find_config_problems(settings: MapSettings) -> list[str]:
     Without this a new package stays off the map, and nothing on the page says so.
     """
     problems = [
-        f"{folder.path}/ is listed in the config but doesn't exist"
+        f"{folder.path} is listed in the config but doesn't exist"
         for folder in settings.folders
-        if not (settings.root / folder.path).is_dir()
+        if not (settings.root / folder.path).exists()
     ]
     unlisted = set()
     for shown_path in list_python_files(settings):
@@ -110,7 +124,7 @@ def find_config_problems(settings: MapSettings) -> list[str]:
     return problems
 
 
-def summary_of(docstring: str | None) -> str:
+def summarize(docstring: str | None) -> str:
     """Return a docstring's first paragraph on one line, or an empty string when there's none."""
     if not docstring:
         return ""
@@ -134,12 +148,14 @@ def has_main_guard(tree: ast.Module) -> bool:
     )
 
 
-def command_for(shown_path: str, tree: ast.Module) -> str:
+def find_command(shown_path: str, tree: ast.Module) -> str:
     """Return the `python -m` command that runs a module, or an empty string when it doesn't run."""
     parts = Path(shown_path).with_suffix("").parts
-    # Code under src/ is imported without the "src", so the command leaves it out too.
-    if parts[0] == SOURCE_FOLDER:
-        parts = parts[1:]
+    # Code under a src/ folder is imported from there, so the command starts after it.
+    if SOURCE_FOLDER in parts[:-1]:
+        parts = parts[parts.index(SOURCE_FOLDER) + 1:]
+    if parts == ("__main__",):
+        return ""
     if parts[-1] == "__main__":
         return "python -m " + ".".join(parts[:-1])
     if has_main_guard(tree):
@@ -149,30 +165,30 @@ def command_for(shown_path: str, tree: ast.Module) -> str:
 
 def read_module(settings: MapSettings, shown_path: str) -> Module:
     """Read one module's docstrings and public definitions, without importing it."""
-    source = (settings.root / shown_path).read_text(encoding="utf-8")
+    source = (settings.root / shown_path).read_text(encoding="utf-8-sig")
     tree = ast.parse(source, filename=shown_path)
     definitions = [
-        Definition(node.name, isinstance(node, ast.ClassDef), summary_of(ast.get_docstring(node)))
+        Definition(node.name, isinstance(node, ast.ClassDef), summarize(ast.get_docstring(node)))
         for node in tree.body
         if is_public(node)
     ]
-    summary = summary_of(ast.get_docstring(tree))
-    return Module(shown_path, summary, definitions, command_for(shown_path, tree))
+    summary = summarize(ast.get_docstring(tree))
+    return Module(shown_path, summary, definitions, find_command(shown_path, tree))
 
 
-def sort_key(shown_path: str) -> tuple[int, str]:
-    """Put a folder's __init__.py and __main__.py first, then the rest by path."""
+def make_sort_key(shown_path: str) -> tuple[str, int, str]:
+    """Return a key that sorts by folder, with its __init__.py and __main__.py first."""
     leading = ("__init__.py", "__main__.py")
-    name = Path(shown_path).name
-    rank = leading.index(name) if name in leading else len(leading)
-    return rank, shown_path
+    path = Path(shown_path)
+    rank = leading.index(path.name) if path.name in leading else len(leading)
+    return path.parent.as_posix(), rank, shown_path
 
 
 def read_folder(settings: MapSettings, folder: MappedFolder) -> list[Module]:
-    """Read every module in a folder, leaving out an __init__.py that holds nothing."""
+    """Read every module in a folder, leaving out one with nothing to say about it."""
     paths = [path for path in list_python_files(settings) if is_under(path, folder.path)]
-    modules = [read_module(settings, path) for path in sorted(paths, key=sort_key)]
-    return [module for module in modules if module.summary or module.definitions]
+    modules = [read_module(settings, path) for path in sorted(paths, key=make_sort_key)]
+    return [module for module in modules if module.summary or module.definitions or module.command]
 
 
 def render_definition(definition: Definition) -> str:
@@ -222,7 +238,7 @@ def render_codemap(settings: MapSettings) -> str:
     ]
     lines += render_commands([module for modules in folders.values() for module in modules])
     for folder, modules in folders.items():
-        lines += [f"## `{folder.path}/` ({folder.section})", ""]
+        lines += [f"## `{folder.path}` ({folder.section})", ""]
         for module in modules:
             lines += render_module(module)
     return "\n".join(lines).rstrip("\n") + "\n"
@@ -240,12 +256,15 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     """Write or check the map, and return 1 when the config or the page needs a fix."""
     options = build_parser().parse_args(argv)
-    settings = read_settings(options.root.resolve(), options.config)
-    problems = find_config_problems(settings)
+    try:
+        settings = read_settings(options.root.resolve(), options.config)
+        problems = find_config_problems(settings)
+        codemap = "" if problems else render_codemap(settings)
+    except (OSError, RuntimeError, SyntaxError, ValueError) as error:
+        problems = [f"codemap: {error}"]
     if problems:
         print("\n".join(problems), file=sys.stderr)
         return 1
-    codemap = render_codemap(settings)
     output_path = settings.root / settings.output
     if options.check:
         current = output_path.read_text(encoding="utf-8") if output_path.exists() else ""

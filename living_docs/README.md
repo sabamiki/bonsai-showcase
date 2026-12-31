@@ -8,18 +8,20 @@ Tools that keep a repo's docs true to its code, and that show an agent the decis
 
 | Piece | What it catches | What it misses |
 |---|---|---|
-| [`codemap.py`](codemap.py) builds one page that lists every Python module with its public functions, classes and commands | A page that no longer matches the docstrings, and a new code folder nobody added to it | A docstring that no longer matches its code, methods inside classes, other languages, and which service calls which |
+| [`codemap.py`](codemap.py) builds one page that lists the Python modules with their public functions, classes and commands | A page that no longer matches the docstrings, and a new code folder nobody added to it | A docstring that no longer matches its code, methods inside classes, other languages, and which service calls which |
 | [`decisions.py`](decisions.py) finds the decision records that cover a file | A record that's incomplete, or whose paths match no file after a rename | A decision nobody wrote down, and a change that goes against a record |
 | [`pr_check.py`](pr_check.py) reads a pull request's body | A body that doesn't say what happened to the system map, or to the decisions its files are under | A line that isn't true |
 | [`decision-template.md`](decision-template.md) is the format of a record | | |
 
 The [example](example) is a made-up service with all of it set up: a config file, a generated code map, a hand-written system map with a Mermaid diagram, and three decision records, one of which replaced another.
 
-The code needs Python 3.11 or later and git, and nothing from pip. `pr_check.py` imports `decisions.py`, so take those two together. `codemap.py` works alone.
+The code needs Python 3.11 or later and git, and nothing from pip. `codemap.py` and `decisions.py` both import [`repo_files.py`](repo_files.py), and `pr_check.py` imports `decisions.py`. Only the code map is for Python alone: the records and the pull request check work on files in any language.
 
 ## Set it up
 
-Copy the folder to the root of the repo as `living_docs/`, leave out `example/`, and copy the tests from `tests/living_docs/` too if you want them (two of them read the example).
+Copy the folder to the root of the repo as `living_docs/`. The tests in `tests/living_docs/` are optional. They need pytest, `example/` and an empty `tests/__init__.py`, and without the tests you can leave `example/` out.
+
+The commands below say `python`, so change that to `python3` or the repo's own virtual environment where that's what runs. Check the hook's command most of all, because a hook that can't start shows no decisions.
 
 **1. The code map.** Write a `living-docs.toml` like [the example's](example/living-docs.toml), with `living_docs` and any other folder you don't want on the page under `skip`, because the command stops at Python code that's neither listed nor skipped. Then run:
 
@@ -30,7 +32,7 @@ python -m living_docs.codemap --check   # exit 1 when it's stale
 
 The page is only as good as the docstrings. Plainspoken's scanner finds missing ones and holds the wording to a style, so the two fit together.
 
-**2. The decision records.** Make a `decisions/` folder, copy the template into it as `TEMPLATE.md`, and write one file per decision, named `<YYYY-MM-DD>-<topic>.md`. On the `Paths` line, `orders/` covers a folder, `*` crosses folders, and the word none is for a decision about no file. When a decision changes, write a new record and add ``- **Replaced by:** `<new file>` `` to the old one, which stays in the folder but stops being shown.
+**2. The decision records.** Make a `decisions/` folder, copy the template into it as `TEMPLATE.md`, and write one file per decision, named `<YYYY-MM-DD>-<topic>.md`. On the `Paths` line, `orders/` covers a folder, `services/*/migrations/` covers that folder in every service, a `*` crosses folders, and the word none is for a decision about no file. When a decision changes, write a new record and add ``- **Replaced by:** `<new file>` `` to the old one, which stays in the folder but stops being shown.
 
 ```bash
 python -m living_docs.decisions for orders/store.py
@@ -73,7 +75,7 @@ Start with the few decisions an agent has already overruled, or that a person ke
 - run: python -m living_docs.pr_check --event "$GITHUB_EVENT_PATH" --base HEAD^1
 ```
 
-`HEAD^1` is the base branch, because GitHub checks out a merge commit for a pull request. On another host, save the body to a file and use `--body-file` with the real base branch.
+`HEAD^1` is the base branch, because GitHub checks out a merge commit for a pull request. On a Windows runner, add `shell: bash` to the last step, since PowerShell doesn't read `$GITHUB_EVENT_PATH`. On another host, save the body to a file and use `--body-file` with the real base branch.
 
 ## Docstrings that no longer match the code
 

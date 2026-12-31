@@ -20,7 +20,9 @@ EXAMPLE = Path(decisions.__file__).parent / "example"
     ("orders/", "orders_old/store.py", False),
     ("orders/*.py", "orders/reports/daily.py", True),
     ("orders/*.py", "orders/readme.md", False),
-    ("pages/[id].py", "pages/[id].py", True),
+    ("pages/[id]/*.py", "pages/[id]/show.py", True),
+    ("services/*/migrations/", "services/orders/migrations/one.sql", True),
+    ("services/*/migrations/", "services/orders/store.py", False),
 ])
 def test_patterns(pattern: str, path: str, expected: bool) -> None:
     """Match an exact path, a folder and a star, and take brackets in an exact path literally."""
@@ -28,11 +30,11 @@ def test_patterns(pattern: str, path: str, expected: bool) -> None:
 
 
 def test_a_wrapped_line_is_read_whole() -> None:
-    """Join a line that wraps, and stop at the end of the list."""
-    text = "# Title\n\n- **Why:** one\n  two\n- **Paths:** `a.py`,\n  `b.py`\n\nOther words.\n"
+    """Join a line that wraps, indented or not, and stop at the end of the list."""
+    text = "# Title\n\n- **Why:** one\n  two\n- **Paths:** `a.py`,\n`b.py`\n\nOther words.\n"
     record = decisions.parse_record("decisions/one.md", text)
     assert record.title == "Title"
-    assert record.fields["Why"] == "one two"
+    assert record.fields["why"] == "one two"
     assert record.patterns == ["a.py", "b.py"]
 
 
@@ -67,9 +69,45 @@ def test_the_check_names_a_broken_record(
     assert expected in "".join(problems)
 
 
-def test_the_check_fails_without_a_decisions_folder(repo: Path) -> None:
-    """Fail on a wrong folder name, which would otherwise look like a repo with no problems."""
-    assert decisions.main(["--root", str(repo), "--folder", "adr", "check"]) == 1
+@pytest.mark.parametrize("command", [["check"], ["for", "orders/store.py"],
+                                     ["changed", "--base", "main"]])
+def test_a_missing_decisions_folder_fails(repo: Path, command: list[str]) -> None:
+    """Fail on a wrong folder name, which would otherwise look like a repo with no decisions."""
+    assert decisions.main(["--root", str(repo), "--folder", "adr", *command]) == 1
+
+
+@pytest.mark.parametrize("written", ["orders/store.py", "./orders/store.py", "orders", "orders/",
+                                     "{root}/orders/store.py"])
+def test_for_finds_the_record_however_the_path_is_written(
+    repo: Path,
+    write_record: Callable[..., Path],
+    capsys: pytest.CaptureFixture[str],
+    written: str,
+) -> None:
+    """Accept a file, a folder and an absolute path."""
+    write_record("one.md", "`orders/store.py`")
+    path = written.format(root=repo)
+    assert decisions.main(["--root", str(repo), "for", path]) == 0
+    assert "decisions/one.md" in capsys.readouterr().out
+
+
+def test_for_refuses_a_path_outside_the_repo(repo: Path) -> None:
+    """Fail on a path from somewhere else, because no record here can answer for it."""
+    assert decisions.main(["--root", str(repo), "for", str(repo.parent / "other.py")]) == 1
+
+
+def test_labels_match_in_any_capitals(repo: Path, write_record: Callable[..., Path]) -> None:
+    """Count "Replaced By" as "Replaced by", so the old record stops being shown."""
+    write_record("two.md", "none")
+    write_record("one.md", "`orders/`", "- **Replaced By:** `two.md`\n")
+    records = decisions.read_decisions(repo, "decisions")
+    assert decisions.find_covering(records, ["orders/store.py"]) == []
+
+
+def test_a_record_that_is_not_utf8_is_still_read(repo: Path) -> None:
+    """Read a record saved in an old Windows encoding, and keep its paths."""
+    (repo / "decisions" / "one.md").write_bytes(b"# Caf\xe9\n\n- **Paths:** `orders/`\n")
+    assert decisions.read_decisions(repo, "decisions")[0].patterns == ["orders/"]
 
 
 def test_changed_covers_committed_files(
@@ -112,6 +150,16 @@ def test_the_hook_finds_the_repo_from_the_file(
     assert reply["hookEventName"] == "PreToolUse"
     assert "decisions/one.md" in reply["additionalContext"]
     assert "permissionDecision" not in reply
+
+
+def test_the_hook_reads_past_a_code_folder_called_decisions(
+    repo: Path, write_record: Callable[..., Path]
+) -> None:
+    """Show the repo's records for a file whose own package has a decisions folder."""
+    write_record("one.md", "`orders/`")
+    (repo / "orders" / "decisions").mkdir()
+    event = {"tool_input": {"file_path": str(repo / "orders" / "store.py")}}
+    assert "decisions/one.md" in json.dumps(decisions.answer_hook(event, "decisions"))
 
 
 @pytest.mark.parametrize("sent", ["{broken", "[]", "{}", '{"tool_input": {"file_path": 5}}'])
